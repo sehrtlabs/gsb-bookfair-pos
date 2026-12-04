@@ -280,8 +280,12 @@
 
       <!-- RETURN -->
       <div class="panel" id="panel-return">
-        <div class="hint">Returns put the money back on the student's credit. For <strong>English and Spanish</strong> books,
-          enter the price <strong>including the sales tax</strong> that was paid.</div>
+        <div class="hint">For <strong>English and Spanish</strong> books, enter the price <strong>including the sales tax</strong> that was paid.</div>
+        <div class="section-label">Refund to</div>
+        <div class="chips" id="refundTo">
+          <button class="chip on" data-to="credit">Student credit</button>
+          <button class="chip" data-to="card">💳 Credit card</button>
+        </div>
         <div class="lang-grid" id="returnFields"></div>
         <div class="summary" id="returnSummary"></div>
         <input type="text" id="returnNotes" class="notes-input" placeholder="Book title / reason (optional)" maxlength="120">
@@ -753,29 +757,45 @@
     S.languages.forEach(function (l) {
       if (r.cart[l] > 0) box.appendChild(el('div', { class: 'line' }, [el('span', { text: (FLAGS[l] || '') + ' ' + l }), el('span', { class: 'num', text: fmt(r.cart[l]) })]));
     });
-    box.appendChild(el('div', { class: 'line total' }, [el('span', { text: 'Back onto credit' }), el('span', { class: 'num', text: '+' + fmt(r.total) })]));
-    box.appendChild(el('div', { class: 'line muted' }, [el('span', { text: 'New credit balance' }), el('span', { class: 'num', text: fmt(s.remainingCents + r.total) })]));
+    if (refundTo() === 'card') {
+      box.appendChild(el('div', { class: 'line total card-due' }, [el('strong', { text: '💳 Refund on the card reader' }), el('strong', { class: 'num', text: fmt(r.total) })]));
+      box.appendChild(el('div', { class: 'line muted' }, [el('span', { text: 'Credit balance (unchanged)' }), el('span', { class: 'num', text: fmt(s.remainingCents) })]));
+    } else {
+      box.appendChild(el('div', { class: 'line total' }, [el('span', { text: 'Back onto credit' }), el('span', { class: 'num', text: '+' + fmt(r.total) })]));
+      box.appendChild(el('div', { class: 'line muted' }, [el('span', { text: 'New credit balance' }), el('span', { class: 'num', text: fmt(s.remainingCents + r.total) })]));
+    }
     if (r.total > s.creditUsedCents + s.cardCents) {
       box.appendChild(el('div', { class: 'warn', text: 'This is more than ' + s.first + ' has bought (' + fmt(s.creditUsedCents + s.cardCents) + '). Double-check the price.' }));
     }
-    btn.disabled = false; btn.textContent = 'Refund ' + fmt(r.total) + ' to credit';
+    btn.disabled = false; btn.textContent = 'Refund ' + fmt(r.total) + (refundTo() === 'card' ? ' to card' : ' to credit');
+  }
+  function refundTo() { var on = document.querySelector('#refundTo .chip.on'); return on ? on.dataset.to : 'credit'; }
+  function setRefundTo(to) {
+    document.querySelectorAll('#refundTo .chip').forEach(function (c) { c.classList.toggle('on', c.dataset.to === to); });
+    S.pending.ret = null; recalcReturn();
   }
   function doReturn() {
     var s = current(); if (!s || S.busy) return;
     if (!station()) { alertBox('Pick your desk', 'Choose your desk number at the top right first.'); return; }
     var r = readLang('ret'); if (r.bad || r.total <= 0) return;
     var rows = S.languages.filter(function (l) { return r.cart[l] > 0; }).map(function (l) { return [(FLAGS[l] || '') + ' ' + l + ' return', fmt(r.cart[l])]; });
-    rows.push(['Back onto credit', '+' + fmt(r.total), 'big']);
-    rows.push(['Credit balance', fmt(s.remainingCents) + ' → ' + fmt(s.remainingCents + r.total)]);
-    modal({ title: 'Return for ' + s.first, node: table(rows, 'Take the book(s) back before confirming.'), okText: 'Refund credit', okClass: 'teal' }).then(function (ok) {
+    var toCard = refundTo() === 'card';
+    if (toCard) rows.push(['💳 Refund to card', fmt(r.total), 'big']);
+    else {
+      rows.push(['Back onto credit', '+' + fmt(r.total), 'big']);
+      rows.push(['Credit balance', fmt(s.remainingCents) + ' → ' + fmt(s.remainingCents + r.total)]);
+    }
+    modal({ title: 'Return for ' + s.first,
+            node: table(rows, toCard ? 'Take the book(s) back and refund ' + fmt(r.total) + ' on the card reader before confirming.' : 'Take the book(s) back before confirming.'),
+            okText: toCard ? 'Card refunded · record return' : 'Refund credit', okClass: 'teal' }).then(function (ok) {
       if (!ok) return;
       if (!S.pending.ret) S.pending.ret = newTxnId('R');
       S.busy = true; spinner(true);
-      call('recordReturn', { token: token(), txnId: S.pending.ret, studentId: s.id, amounts: centsToStrings(r.cart), station: station(), volunteer: volunteer(), notes: $('returnNotes').value.trim() })
+      call('recordReturn', { token: token(), txnId: S.pending.ret, studentId: s.id, amounts: centsToStrings(r.cart), refundTo: toCard ? 'card' : 'credit', station: station(), volunteer: volunteer(), notes: $('returnNotes').value.trim() })
         .then(function (res) {
           updateStudent(res.student);
-          toast(res.duplicate ? 'Already saved ✓' : 'Refunded ' + fmt(r.total) + ' to credit', 'good');
-          S.pending.ret = null; clearLang('ret'); $('returnNotes').value = '';
+          toast(res.duplicate ? 'Already saved ✓' : 'Refunded ' + fmt(r.total) + (toCard ? ' to card' : ' to credit'), 'good');
+          S.pending.ret = null; clearLang('ret'); $('returnNotes').value = ''; setRefundTo('credit');
           renderStudent(); renderList(); refreshActivity();
         })
         .catch(function (e) { if (e.auth) return; alertBox('Return error', e.message + '\n\nTap the button again to retry (it will not be doubled).', true); })
@@ -793,7 +813,7 @@
       var time = it.time ? new Date(it.time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
       var what;
       if (it.type === 'TRANSFER' || (it.type === 'VOID' && it.amountCents !== undefined)) what = it.student + ' · ' + fmt(it.amountCents);
-      else if (it.type === 'RETURN') what = it.student + ' · ' + fmt(-it.creditCents) + ' back to credit';
+      else if (it.type === 'RETURN') what = it.student + ' · ' + (it.cardCents < 0 ? fmt(-it.cardCents) + ' refunded to card' : fmt(-it.creditCents) + ' back to credit');
       else if (it.type === 'VOID') what = it.student + ' · reversed ' + fmt(-it.bookCents);
       else what = it.student + ' · ' + fmt(it.bookCents) + ' (' + fmt(it.creditCents) + ' credit' + (it.cardCents ? ', ' + fmt(it.cardCents) + ' card' : '') + ')';
       var li = el('li', { class: it.voided ? 'voided' : '' }, [
@@ -808,7 +828,9 @@
     if (S.busy) return;
     var msg = it.type === 'SALE'
       ? 'Undo this sale for ' + it.student + '?\n\n' + fmt(it.creditCents) + ' goes back onto credit.' + (it.cardCents ? '\nRefund ' + fmt(it.cardCents) + ' on the card reader.' : '')
-      : it.type === 'RETURN' ? 'Undo this return for ' + it.student + '? The ' + fmt(-it.creditCents) + ' refund is taken back off their credit.'
+      : it.type === 'RETURN' ? (it.cardCents < 0
+          ? 'Undo this card refund for ' + it.student + '? Charge ' + fmt(-it.cardCents) + ' on the card reader again.'
+          : 'Undo this return for ' + it.student + '? The ' + fmt(-it.creditCents) + ' refund is taken back off their credit.')
       : 'Undo this transfer (' + it.student + ', ' + fmt(it.amountCents) + ')?';
     modal({ title: 'Undo ' + it.type.toLowerCase(), message: msg, okText: 'Undo it', okClass: 'teal', danger: true }).then(function (ok) {
       if (!ok) return;
@@ -818,7 +840,8 @@
           if (res.student) updateStudent(res.student);
           if (res.from) updateStudent(res.from);
           if (res.to) updateStudent(res.to);
-          toast(res.cardRefundCents ? 'Undone · refund ' + fmt(res.cardRefundCents) + ' on the card reader' : 'Undone', 'good');
+          toast(res.cardRefundCents > 0 ? 'Undone · refund ' + fmt(res.cardRefundCents) + ' on the card reader'
+            : res.cardRefundCents < 0 ? 'Undone · charge ' + fmt(-res.cardRefundCents) + ' on the card reader again' : 'Undone', 'good');
           if (S.selectedId) renderStudent(); renderList(); refreshActivity();
         })
         .catch(function (e) { if (e.auth) return; alertBox('Could not undo', e.message, true); })
@@ -830,6 +853,7 @@
   function resetForms() {
     if (!$('cartEnglish')) return;
     clearLang('cart'); clearLang('ret');
+    document.querySelectorAll('#refundTo .chip').forEach(function (c) { c.classList.toggle('on', c.dataset.to === 'credit'); });
     $('cartNotes').value = ''; $('returnNotes').value = ''; $('trAmount').value = ''; $('trSearch').value = '';
     $('trResults').innerHTML = ''; $('calcInput').value = ''; renderCalc();
     S.transferTo = null;
@@ -869,6 +893,7 @@
     $('refreshBtn').addEventListener('click', function () { load(true); });
     $('guestBtn').addEventListener('click', function () { selectStudent('GUEST'); });
     $('teacherBtn').addEventListener('click', function () { selectStudent('TEACHER'); });
+    document.querySelectorAll('#refundTo .chip').forEach(function (c) { c.addEventListener('click', function () { setRefundTo(c.dataset.to); }); });
     $('closeBtn').addEventListener('click', closeStudent);
     document.querySelectorAll('.tab').forEach(function (t) { t.addEventListener('click', function () { setTab(t.dataset.tab); }); });
     $('checkoutBtn').addEventListener('click', doCheckout);
