@@ -496,7 +496,7 @@
   function renderGrades() {
     var p = $('gradePills'); p.innerHTML = '';
     ['ALL'].concat(S.grades).forEach(function (g) {
-      p.appendChild(el('button', { class: 'pill' + (S.grade === g ? ' on' : ''), text: g === 'ALL' ? 'All' : (g === 'K' || g === 'PK' ? g : 'Gr ' + g),
+      p.appendChild(el('button', { class: 'pill' + (S.grade === g ? ' on' : ''), text: g === 'ALL' ? 'All' : (/^\d+$/.test(g) ? 'Gr ' + g : g),
         onclick: function () { S.grade = g; renderGrades(); renderList(); } }));
     });
   }
